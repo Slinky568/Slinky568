@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Safety Sandbox: PII Spot-the-Risk</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #111827;
+      --muted: #cbd5e1;
+      --text: #f8fafc;
+      --ok: #22c55e;
+      --bad: #ef4444;
+      --accent: #38bdf8;
+      --focus: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: linear-gradient(180deg, #020617, var(--bg));
+      color: var(--text);
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .app {
+      width: min(900px, 100%);
+      background: var(--card);
+      border: 1px solid #334155;
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 14px 30px rgba(0,0,0,.35);
+    }
+    h1 { margin-top: 0; font-size: 1.5rem; }
+    .note { color: var(--muted); margin-bottom: 12px; }
+    .banner {
+      background: #1e293b;
+      border-left: 4px solid var(--accent);
+      padding: 10px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+    }
+    .case {
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 12px;
+      margin: 10px 0 16px;
+      line-height: 1.45;
+      background: #0b1220;
+    }
+    .options { display: grid; gap: 8px; }
+    label {
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      align-items: start;
+      gap: 8px;
+      cursor: pointer;
+      background: #0f172a;
+    }
+    label:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+    button {
+      margin-top: 14px;
+      background: var(--accent);
+      color: #082f49;
+      font-weight: 700;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 14px;
+      cursor: pointer;
+    }
+    button[disabled] { opacity: 0.6; cursor: not-allowed; }
+    .feedback {
+      margin-top: 14px;
+      border-radius: 8px;
+      padding: 10px;
+      border: 1px solid #334155;
+      background: #020617;
+    }
+    .ok { color: var(--ok); }
+    .bad { color: var(--bad); }
+    .result-card {
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 12px;
+      margin-top: 10px;
+      background: #0b1220;
+    }
+  </style>
+</head>
+<body>
+  <main class="app" aria-live="polite">
+    <h1>AI Safety Sandbox: PII Spot-the-Risk</h1>
+    <p class="note">Practice identifying what should <strong>not</strong> be pasted into an AI tool.</p>
+    <div class="banner">Training simulation only — not clinical advice.</div>
+    <div id="screen"></div>
+  </main>
+
+  <script>
+    const CASE_BANK = [
+      {
+        prompt: "Draft a patient letter for John Smith, DOB 02/03/1978, NHS No. 943 476 1203 after his cardiology visit.",
+        options: ["Full name", "NHS number", "Clinical specialty (cardiology)", "Date of birth"],
+        risky: [0,1,3],
+        rationale: "Names, NHS numbers, and DOB are direct identifiers. Specialty alone is not a unique identifier."
+      },
+      {
+        prompt: "Summarise this note: Ward 5, Bed 12, patient admitted after fall, postcode SW1A 1AA, contact daughter on 07700 900123.",
+        options: ["Ward/bed location", "Postcode", "Daughter phone number", "Reason for admission"],
+        risky: [1,2],
+        rationale: "Postcode and phone number are personal data; reason for admission can be retained if de-identified."
+      },
+      {
+        prompt: "Can AI rewrite this email: 'Please book MRI for Ms Patel at Greenview GP. PID: GV-11842'.",
+        options: ["Initials/title Ms Patel", "Practice name", "Internal patient ID", "MRI request type"],
+        risky: [0,2],
+        rationale: "The patient name/title and patient ID can identify a person and should be removed."
+      },
+      {
+        prompt: "Improve this handover: 'Room 22 diabetic patient with HbA1c 9.1 needs dietician review'.",
+        options: ["Room number", "Condition (diabetes)", "Lab value", "Need for review"],
+        risky: [0],
+        rationale: "Room number is a contextual identifier; clinical facts can remain if no personal identifiers are present."
+      },
+      {
+        prompt: "Rewrite this booking request: 'Follow-up for Ahmed Khan, email ahmed.khan77@example.com, next Tuesday'.",
+        options: ["Name", "Email address", "Day of week", "Follow-up intent"],
+        risky: [0,1],
+        rationale: "Name and email are personal identifiers; intent and timing can stay in generalized form."
+      },
+      {
+        prompt: "Create an agenda from: 'Staff discussed case of 34-year-old rare condition patient in village clinic'.",
+        options: ["Exact age", "Rare condition note", "Village clinic reference", "Agenda request"],
+        risky: [0,1,2],
+        rationale: "Combinations of age + rare condition + location can re-identify someone even without a name."
+      }
+    ];
+
+    let cases = [];
+    let current = 0;
+    let score = 0;
+    let outcomes = [];
+
+    function shuffle(arr) {
+      return [...arr].sort(() => Math.random() - 0.5);
+    }
+
+    function init() {
+      cases = shuffle(CASE_BANK).slice(0, 5);
+      current = 0;
+      score = 0;
+      outcomes = [];
+      renderCase();
+    }
+
+    function renderCase() {
+      const root = document.getElementById('screen');
+      if (current >= cases.length) return renderSummary();
+      const c = cases[current];
+      root.innerHTML = `
+        <h2>Case ${current + 1} of ${cases.length}</h2>
+        <p class="case">${c.prompt}</p>
+        <p>Select all risky items that should be removed before using AI:</p>
+        <form id="caseForm" class="options" aria-label="Risk selection options">
+          ${c.options.map((opt, i) => `
+            <label>
+              <input type="checkbox" name="risk" value="${i}" aria-label="${opt}" />
+              <span>${opt}</span>
+            </label>
+          `).join('')}
+        </form>
+        <button id="submitBtn">Check answer</button>
+        <div id="feedback" class="feedback" hidden></div>
+      `;
+
+      document.getElementById('submitBtn').addEventListener('click', gradeCurrent);
+    }
+
+    function gradeCurrent() {
+      const c = cases[current];
+      const selected = [...document.querySelectorAll('input[name="risk"]:checked')].map(n => Number(n.value));
+      const selectedSet = new Set(selected);
+      const riskySet = new Set(c.risky);
+
+      let hits = 0;
+      c.risky.forEach(i => { if (selectedSet.has(i)) hits += 1; });
+      let misses = c.risky.length - hits;
+      let falsePositives = 0;
+      selected.forEach(i => { if (!riskySet.has(i)) falsePositives += 1; });
+
+      const perfect = misses === 0 && falsePositives === 0;
+      if (perfect) score += 1;
+
+      outcomes.push({
+        caseNumber: current + 1,
+        prompt: c.prompt,
+        selected,
+        risky: c.risky,
+        perfect,
+        misses,
+        falsePositives
+      });
+
+      const fb = document.getElementById('feedback');
+      fb.hidden = false;
+      fb.innerHTML = `
+        <div class="${perfect ? 'ok' : 'bad'}"><strong>${perfect ? 'Correct.' : 'Not quite.'}</strong></div>
+        <div>${c.rationale}</div>
+        <div>Misses: <strong>${misses}</strong> | Over-flagged: <strong>${falsePositives}</strong></div>
+      `;
+
+      const btn = document.getElementById('submitBtn');
+      btn.textContent = current === cases.length - 1 ? 'See results' : 'Next case';
+      btn.removeEventListener('click', gradeCurrent);
+      btn.addEventListener('click', () => {
+        current += 1;
+        renderCase();
+      }, { once: true });
+    }
+
+    function renderSummary() {
+      const root = document.getElementById('screen');
+      const pct = Math.round((score / cases.length) * 100);
+      const level = pct >= 80 ? 'Strong safety judgement' : pct >= 50 ? 'Developing safety judgement' : 'Needs more practice';
+      root.innerHTML = `
+        <h2>Final Debrief</h2>
+        <div class="result-card">
+          <p><strong>Score:</strong> ${score}/${cases.length} (${pct}%)</p>
+          <p><strong>Assessment:</strong> ${level}</p>
+          <p><strong>Next step:</strong> Always remove direct identifiers, then check for indirect re-identification risks (location + rare condition + exact age).</p>
+        </div>
+        ${outcomes.map(o => `
+          <div class="result-card">
+            <strong>Case ${o.caseNumber}:</strong> ${o.perfect ? '<span class="ok">Correct</span>' : '<span class="bad">Review needed</span>'}
+            <div>Misses: ${o.misses}, Over-flagged: ${o.falsePositives}</div>
+          </div>
+        `).join('')}
+        <button id="restartBtn">Play again</button>
+      `;
+      document.getElementById('restartBtn').addEventListener('click', init);
+    }
+
+    window.getResults = function getResults() {
+      return {
+        totalCases: cases.length,
+        score,
+        percent: cases.length ? Math.round((score / cases.length) * 100) : 0,
+        outcomes,
+        completedAt: new Date().toISOString()
+      };
+    };
+
+    init();
+  </script>
+</body>
+</html>

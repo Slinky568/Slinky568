@@ -103,3 +103,15 @@ Before release, confirm:
 ---
 
 If useful, the next step is to build one concrete mini-game (e.g., "PII Spot-the-Risk") and then reuse the same code skeleton for the other three.
+
+## 9) Included example mini-game in this repo
+
+A working sandbox mini-game is now included at:
+- `sandbox/pii-spot-the-risk.html`
+
+How to run locally:
+- Open the file directly in a browser, or
+- Serve with Python: `python3 -m http.server` then visit `http://localhost:8000/sandbox/pii-spot-the-risk.html`
+
+LMS integration hook:
+- Call `window.getResults()` to retrieve score and per-case outcomes JSON.
